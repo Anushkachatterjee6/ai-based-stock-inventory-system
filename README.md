@@ -23,9 +23,9 @@ A **powerful** web-based inventory management system that combines traditional i
 
 ### ✨ What You Get
 - 📊 **Real-time Dashboard** with KPI tracking
-- 🧠 **AI Sales Predictions** using LSTM neural networks
-- 📈 **Beautiful Analytics** and data visualization
-- 🔄 **CSV Data Import** with drag-and-drop interface
+- 🧠 **Hybrid AI Sales Predictions** using an ensemble of LSTM neural networks and ARIMA statistical models
+- 📈 **Beautiful Analytics** and data visualization built for monthly sales trends
+- 🔄 **CSV Data Import** with a dynamic product schema (`product_name`, `category`, `sales`, `month`)
 - 📱 **Responsive Design** for all devices
 - ⚡ **Fast Performance** with optimized backend
 - 🎨 **Modern UI/UX** with professional styling
@@ -53,9 +53,13 @@ python app.py
 
 ## 🎮 How to Use
 
-### Option 1: Local Development (Recommended)
+### Option 1: Local Development (Windows Recommended)
 ```bash
-python app.py
+# We highly recommend using the included batch script to launch the app
+# inside the configured virtual environment to prevent TensorFlow AVX errors.
+start.bat
+# Alternatively, manually run:
+..\.venv\Scripts\python.exe run.py
 # Open http://localhost:5000 in your browser
 ```
 *Perfect for development and testing*
@@ -159,12 +163,11 @@ Inventory-Management-System/
 - **Expiry date tracking** and notifications
 - **Category-wise analysis** and insights
 
-### 🧠 **AI-Powered Predictions**
-- **LSTM Neural Networks** for sales forecasting
-- **Multi-period predictions** with confidence scores
-- **Adaptive training** for different dataset sizes
-- **Fallback algorithms** for reliability
-- **Model performance metrics** and evaluation
+### 🧠 **AI-Powered Hybrid Predictions**
+- **LSTM + ARIMA Ensemble** for robust multi-horizon sales forecasting
+- **Automated Data Processing**: Select a product and let the system pull its monthly sales history natively
+- **Anomaly Detection & Classification** to automatically flag irregular sales trends and classify products as Fast-moving, Seasonal, etc.
+- **Adaptive training** tailored for your datasets with automated fallback predictions
 
 ### 🔄 **Data Management**
 - **CSV import** with drag-and-drop interface
@@ -230,11 +233,11 @@ Inventory-Management-System/
 - **Robust error handling** and validation
 
 ### 🧠 **AI Model Architecture**
-- **LSTM Layers**: Sequential pattern recognition
-- **Dense Layers**: Feature processing and output
-- **Dropout**: Regularization for overfitting prevention
-- **Batch Normalization**: Training stability
-- **Adaptive Training**: Dynamic parameters based on data size
+- **Hybrid Engine**: Combines statistical ARIMA models with deep learning LSTMs
+- **LSTM Layers**: Sequential pattern recognition for complex trends
+- **ARIMA**: Reliable baseline trend and seasonality extraction
+- **Anomaly Detection**: Uses IQR bounds to flag erratic historical data points
+- **Adaptive Training**: Dynamic parameters based on available data size
 
 ### 📊 **Data Processing**
 - **CSV Import**: Flexible data format support
@@ -277,10 +280,9 @@ Inventory-Management-System/
 ## 📊 Data Sources
 
 - **Sample Data**: Included CSV files for testing
-- **Format**: Standard CSV with inventory columns
-- **Required Columns**: item_name, quantity_stock, expiry_date, etc.
-- **Optional Columns**: price, category, supplier, etc.
-- **Data Types**: Text, numeric, and date formats
+- **Format**: Standard CSV with monthly sales data
+- **Required Columns**: `product_name`, `category`, `month`, `month_index`, `sales`
+- **Data Types**: Text, numeric, and sequential formats
 
 ---
 
