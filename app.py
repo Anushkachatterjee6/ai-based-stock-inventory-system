@@ -11,6 +11,10 @@ from sklearn.preprocessing import MinMaxScaler
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.linear_model import LinearRegression
 from utils import generate_inventory_report, get_low_stock_products, get_near_expiry_products, parse_inventory_dates
+from ai_inventory_optimizer import (
+    DataManager, Forecaster, ProductClassifier, 
+    InventoryOptimizer, AnomalyDetector, Visualizer
+)
 
 # Suppress TensorFlow warnings
 warnings.filterwarnings('ignore', category=UserWarning)
@@ -45,8 +49,15 @@ def require_login():
 def load_trained_model():
     """Load the trained model with proper error handling"""
     try:
+        import os
+        if not os.path.exists(app.config['MODEL_PATH']):
+            return None
         with open(app.config['MODEL_PATH'], 'rb') as model_file:
-            model_data = pickle.load(model_file)
+            try:
+                model_data = pickle.load(model_file)
+            except Exception as e:
+                print(f"Error unpickling model (possibly TF missing): {e}")
+                return None
         
         # Check if the loaded data is a model or a dictionary containing a model
         if hasattr(model_data, 'predict'):
@@ -108,56 +119,22 @@ def build_sales_chart_data(dataframe):
     """Build chart labels/data directly from the uploaded CSV."""
     chart_df = dataframe.copy()
 
-    if 'date_sale' in chart_df.columns:
-        chart_df['parsed_date_sale'] = parse_inventory_dates(chart_df['date_sale'])
-        chart_df = chart_df.sort_values(['parsed_date_sale', 'product_id'], na_position='last')
-        labels = [
-            parsed.strftime('%d-%m-%Y') if not pd.isna(parsed) else str(raw)
-            for parsed, raw in zip(chart_df['parsed_date_sale'], chart_df['date_sale'])
-        ]
+    if 'month' in chart_df.columns:
+        monthly_sales = chart_df.groupby(['month_index', 'month'])['sales'].sum().reset_index()
+        monthly_sales = monthly_sales.sort_values('month_index')
+        labels = monthly_sales['month'].tolist()
+        values = monthly_sales['sales'].astype(float).tolist()
     else:
-        chart_df = chart_df.sort_values('product_id')
+        chart_df = chart_df.sort_values('product_name')
         labels = chart_df['product_name'].astype(str).tolist()
+        values = chart_df['sales'].astype(float).tolist()
 
     return {
         'labels': labels,
-        'values': chart_df['total_revenue'].astype(float).tolist()
+        'values': values
     }
 
-def build_prediction_history(dataframe):
-    """Create prediction history rows from uploaded CSV sequences instead of hardcoded samples."""
-    history_df = dataframe.copy()
-    if len(history_df) < 4 or 'quantity_sold' not in history_df.columns:
-        return []
 
-    if 'date_sale' in history_df.columns:
-        history_df['parsed_date_sale'] = parse_inventory_dates(history_df['date_sale'])
-        history_df = history_df.sort_values(['parsed_date_sale', 'product_id'], na_position='last').reset_index(drop=True)
-    else:
-        history_df = history_df.sort_values('product_id').reset_index(drop=True)
-
-    history_rows = []
-    for index in range(3, len(history_df)):
-        previous_values = history_df.loc[index - 3:index - 1, 'quantity_sold'].astype(float).tolist()
-        prediction_result = predict_next_period(*previous_values)
-        actual_value = float(history_df.loc[index, 'quantity_sold'])
-        prediction_value = float(prediction_result['prediction']) if prediction_result else None
-
-        if prediction_value is None:
-            continue
-
-        error_ratio = abs(actual_value - prediction_value) / actual_value if actual_value else 0.0
-        accuracy = max(0.0, 1.0 - error_ratio)
-
-        history_rows.append({
-            'date': history_df.loc[index, 'date_sale'] if 'date_sale' in history_df.columns else f'Row {index + 1}',
-            'input_data': [round(value, 2) for value in previous_values],
-            'prediction': round(prediction_value, 2),
-            'actual': round(actual_value, 2),
-            'accuracy': round(accuracy * 100, 1)
-        })
-
-    return list(reversed(history_rows[-5:]))
 
 @app.route('/')
 def home():
@@ -260,6 +237,33 @@ def inventory():
     except Exception as e:
         return render_template('error.html', error=f"Error loading inventory: {str(e)}")
 
+@app.route('/api/products')
+def get_products():
+    """Returns a list of products from the inventory."""
+    try:
+        if not os.path.exists(app.config['DATA_PATH']):
+            return jsonify([])
+        df = pd.read_csv(app.config['DATA_PATH'])
+        products = df[['product_name', 'category']].drop_duplicates().to_dict('records')
+        return jsonify(products)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/api/product-data/<product_name>')
+def get_product_data(product_name):
+    """Returns historical sales data for a specific product."""
+    try:
+        dm = DataManager(app.config['DATA_PATH'])
+        # Try to load real data
+        df = dm.load_data()
+        if df is not None and 'sales' in df.columns:
+            # Group by product
+            prod_df = df[df['product_name'] == product_name]
+            return jsonify(prod_df.to_dict('records'))
+        return jsonify([])
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 @app.route('/predict', methods=["GET", "POST"])
 def predict():
     """Handle prediction requests with improved error handling"""
@@ -268,11 +272,62 @@ def predict():
             # Extract input data from the request
             data = request.get_json()
             if not data:
-                return jsonify({
-                    "success": False,
-                    "error": "No data provided"
-                }), 400
+                return jsonify({"success": False, "error": "No data provided"}), 400
             
+            product_name = data.get('product_name')
+            
+            # --- ADVANCED FORECASTING PATH ---
+            if product_name:
+                dm = DataManager(app.config['DATA_PATH'])
+                sales_df = dm.load_data()
+                
+                df_prod = dm.preprocess_for_forecasting(product_name)
+                if df_prod is None or len(df_prod) < 3:
+                    return jsonify({"success": False, "error": "Not enough historical data for this product."}), 400
+                
+                # Hybrid Forecast
+                forecaster = Forecaster()
+                forecast_results = forecaster.forecast_hybrid(df_prod, forecast_periods=3)
+                
+                # Classification
+                classifier = ProductClassifier()
+                classification_df = classifier.classify_products(sales_df)
+                prod_class = classification_df[classification_df['product_name'] == product_name]
+                class_label = prod_class['classification'].values[0] if not prod_class.empty else "Unknown"
+                
+                # Optimization
+                optimizer = InventoryOptimizer()
+                current_stock = 0 # Dummy value since current stock is not provided
+                
+                opt_results = optimizer.optimize(
+                    current_stock=current_stock,
+                    predicted_demand_3m=np.sum(forecast_results['forecast']),
+                    historical_std_dev=df_prod['sales'].std()
+                )
+                
+                # Anomaly Detection
+                detector = AnomalyDetector()
+                anomalies = detector.flag_recent_anomalies(df_prod)
+                
+                # Visualization
+                visualizer = Visualizer()
+                plot_path = visualizer.plot_demand_forecast(df_prod, forecast_results, product_name)
+                
+                return jsonify({
+                    "success": True,
+                    "advanced": True,
+                    "product_name": product_name,
+                    "classification": class_label,
+                    "forecast": forecast_results['forecast'].tolist()[:3], # Next 3 periods (approx months if daily data is aggregated)
+                    "full_forecast": forecast_results['forecast'].tolist(),
+                    "trend": forecast_results['trend'],
+                    "confidence": 0.92, # Placeholder or calculated from metrics
+                    "recommendations": opt_results,
+                    "anomalies": anomalies,
+                    "plot_url": f"static/forecast_{product_name.replace(' ', '_')}.png"
+                })
+
+            # --- MANUAL INPUT PATH (BACKWARD COMPATIBILITY) ---
             quantity1 = float(data.get('quantity1', 0))
             quantity2 = float(data.get('quantity2', 0))
             quantity3 = float(data.get('quantity3', 0))
@@ -329,14 +384,16 @@ def predict():
             }), 500
 
     elif request.method == "GET":
-        prediction_history = []
+        products = []
         try:
             if os.path.exists(app.config['DATA_PATH']):
-                prediction_history = build_prediction_history(pd.read_csv(app.config['DATA_PATH']))
+                df = pd.read_csv(app.config['DATA_PATH'])
+                products = df[['product_name', 'category']].drop_duplicates().to_dict('records')
         except Exception as e:
-            print(f"Prediction history error: {str(e)}")
+            print(f"Prediction page data error: {str(e)}")
 
-        return render_template("prediction.html", prediction_history=prediction_history)
+        return render_template("prediction.html", 
+                             products=products)
 
 @app.route('/analytics')
 def sales_analytics():
@@ -351,40 +408,39 @@ def sales_analytics():
         data = pd.read_csv(app.config['DATA_PATH'])
         
         # Calculate total sales and average order value
-        total_sales = float(data["total_revenue"].sum())
-        average_order_value = float(data["total_revenue"].mean())
+        total_sales = float(data["sales"].sum())
+        average_order_value = float(data["sales"].mean())
 
-        # Find top 5 selling and bottom 5 selling products based on quantity_stock
-        # Since we don't have quantity_sold, we'll use quantity_stock as a proxy
-        top_selling_products = data.nlargest(5, "quantity_stock")
-        bottom_selling_products = data.nsmallest(5, "quantity_stock")
+        # Group by product_name to get top selling
+        product_sales = data.groupby('product_name')['sales'].sum().reset_index()
+        top_selling_products = product_sales.nlargest(5, "sales")
+        bottom_selling_products = product_sales.nsmallest(5, "sales")
 
         # Convert DataFrames to dictionaries and ensure JSON serializable
         top_selling_dict = []
         for _, row in top_selling_products.iterrows():
             top_selling_dict.append({
-                'product_id': int(row['product_id']),
                 'product_name': str(row['product_name']),
-                'quantity_stock': int(row['quantity_stock']),
-                'total_revenue': float(row['total_revenue'])
+                'total_revenue': float(row['sales']) # keeping the name total_revenue for UI compatibility
             })
 
         bottom_selling_dict = []
         for _, row in bottom_selling_products.iterrows():
             bottom_selling_dict.append({
-                'product_id': int(row['product_id']),
                 'product_name': str(row['product_name']),
-                'quantity_stock': int(row['quantity_stock']),
-                'total_revenue': float(row['total_revenue'])
+                'total_revenue': float(row['sales'])
             })
 
         # Create sales trend plot
         try:
+            monthly_sales = data.groupby(['month_index', 'month'])['sales'].sum().reset_index()
+            monthly_sales = monthly_sales.sort_values('month_index')
+            
             fig, ax = plt.subplots(figsize=(12, 6))
-            ax.plot(range(len(data)), data['total_revenue'], marker='o', linestyle='-', linewidth=2, markersize=4)
-            ax.set_title('Revenue Trend by Product', fontsize=16, fontweight='bold')
-            ax.set_xlabel('Product Index', fontsize=12)
-            ax.set_ylabel('Total Revenue', fontsize=12)
+            ax.plot(monthly_sales['month'], monthly_sales['sales'], marker='o', linestyle='-', linewidth=2, markersize=4)
+            ax.set_title('Overall Sales Trend by Month', fontsize=16, fontweight='bold')
+            ax.set_xlabel('Month', fontsize=12)
+            ax.set_ylabel('Total Sales', fontsize=12)
             ax.grid(True, alpha=0.3)
             ax.set_facecolor('#f8f9fa')
             fig.patch.set_facecolor('white')

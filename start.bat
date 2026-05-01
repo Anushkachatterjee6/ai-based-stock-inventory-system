@@ -4,5 +4,5 @@ echo ================================
 echo.
 echo Starting the application...
 echo.
-py run.py
+..\.venv\Scripts\python.exe run.py
 pause 

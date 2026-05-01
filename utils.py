@@ -24,63 +24,35 @@ def load_inventory_data(data_path='data_set/data.csv'):
 
 def get_low_stock_products(df, threshold=300):
     """Get products with low stock levels"""
-    try:
-        low_stock = df[df['quantity_stock'] <= threshold][
-            ['product_id', 'product_name', 'quantity_stock', 'minimum_stock_level']
-        ]
-        return low_stock.to_dict(orient='records')
-    except Exception as e:
-        print(f"Error getting low stock products: {str(e)}")
-        return []
+    # Stock levels are not tracked in the new sales schema, returning empty
+    return []
 
 def get_near_expiry_products(df, days_threshold=7):
     """Get products nearing expiry"""
-    try:
-        # Convert expiry_date to datetime
-        df = df.copy()
-        df['expiry_date'] = parse_inventory_dates(df['expiry_date'])
-        
-        # Calculate days until expiry
-        today = pd.Timestamp.today()
-        df['days_until_expiry'] = (df['expiry_date'] - today).dt.days
-        
-        # Filter products expiring within threshold
-        near_expiry = df[df['days_until_expiry'] <= days_threshold][
-            ['product_id', 'product_name', 'expiry_date', 'days_until_expiry', 'quantity_stock']
-        ]
-        
-        return near_expiry.to_dict(orient='records')
-    except Exception as e:
-        print(f"Error getting near expiry products: {str(e)}")
-        return []
+    # Expiry is not tracked in the new sales schema, returning empty
+    return []
 
 def calculate_inventory_metrics(df):
-    """Calculate comprehensive inventory metrics"""
+    """Calculate comprehensive inventory metrics based on new sales schema"""
     try:
         df = df.copy()
-        print(f"Calculating metrics for {len(df)} products")
+        print(f"Calculating metrics for {len(df)} records")
         metrics = {}
         
         # Basic counts
-        metrics['total_products'] = int(len(df))
-        metrics['low_stock_count'] = int(len(df[df['quantity_stock'] <= 300]))
+        metrics['total_products'] = int(df['product_name'].nunique()) if 'product_name' in df.columns else 0
+        metrics['low_stock_count'] = 0
         
-        # Stock levels
-        metrics['average_stock_level'] = float(df['quantity_stock'].mean())
-        metrics['total_stock_value'] = float((df['quantity_stock'] * df.get('total_revenue', 0)).sum())
+        # Stock levels (N/A)
+        metrics['average_stock_level'] = 0.0
+        metrics['total_stock_value'] = 0.0
         
-        # Expiry analysis
-        try:
-            df['expiry_date'] = parse_inventory_dates(df['expiry_date'])
-            today = pd.Timestamp.today()
-            df['days_until_expiry'] = (df['expiry_date'] - today).dt.days
-            metrics['near_expiry_count'] = int(len(df[df['days_until_expiry'] <= 7]))
-        except:
-            metrics['near_expiry_count'] = 0
+        # Expiry analysis (N/A)
+        metrics['near_expiry_count'] = 0
         
         # Sales metrics
-        metrics['total_revenue'] = float(df.get('total_revenue', 0).sum())
-        metrics['average_order_value'] = float(df.get('total_revenue', 0).mean())
+        metrics['total_revenue'] = float(df['sales'].sum()) if 'sales' in df.columns else 0.0
+        metrics['average_order_value'] = float(df['sales'].mean()) if 'sales' in df.columns else 0.0
         
         print(f"Calculated metrics: {metrics}")
         return metrics
@@ -124,8 +96,7 @@ def validate_csv_data(df):
     """Validate CSV data structure and content"""
     try:
         required_columns = [
-            'product_id', 'product_name', 'quantity_stock', 
-            'minimum_stock_level', 'total_revenue'
+            'product_name', 'category', 'month', 'month_index', 'sales'
         ]
         
         missing_columns = [col for col in required_columns if col not in df.columns]
@@ -133,15 +104,12 @@ def validate_csv_data(df):
             return False, f"Missing required columns: {missing_columns}"
         
         # Check for empty values in critical columns
-        if df['product_id'].isnull().any():
-            return False, "Product ID cannot be null"
-        
         if df['product_name'].isnull().any():
             return False, "Product name cannot be null"
         
-        # Check for negative stock levels
-        if (df['quantity_stock'] < 0).any():
-            return False, "Stock levels cannot be negative"
+        # Check for negative sales
+        if (df['sales'] < 0).any():
+            return False, "Sales cannot be negative"
         
         return True, "Data validation passed"
     except Exception as e:
@@ -149,41 +117,8 @@ def validate_csv_data(df):
 
 def get_stock_alerts(df):
     """Get stock alerts and recommendations"""
-    try:
-        df = df.copy()
-        alerts = []
-        
-        # Low stock alerts
-        low_stock = df[df['quantity_stock'] <= 50]
-        for _, product in low_stock.iterrows():
-            alerts.append({
-                'type': 'critical',
-                'message': f"Critical: {product['product_name']} has only {product['quantity_stock']} units in stock",
-                'product_id': product['product_id'],
-                'severity': 'high'
-            })
-        
-        # Near expiry alerts
-        try:
-            df['expiry_date'] = parse_inventory_dates(df['expiry_date'])
-            today = pd.Timestamp.today()
-            df['days_until_expiry'] = (df['expiry_date'] - today).dt.days
-            
-            near_expiry = df[df['days_until_expiry'] <= 3]
-            for _, product in near_expiry.iterrows():
-                alerts.append({
-                    'type': 'expiry',
-                    'message': f"Expiring soon: {product['product_name']} expires in {product['days_until_expiry']} days",
-                    'product_id': product['product_id'],
-                    'severity': 'medium'
-                })
-        except:
-            pass
-        
-        return alerts
-    except Exception as e:
-        print(f"Error getting stock alerts: {str(e)}")
-        return []
+    # Not applicable for the new schema
+    return []
 
 def format_currency(amount):
     """Format amount as currency"""
@@ -197,4 +132,4 @@ def format_number(number):
     try:
         return f"{number:,.0f}"
     except:
-        return str(number) 
+        return str(number)
